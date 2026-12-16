@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.1"
+    MARKETING_VERSION: "1.2"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   GhiBai:
@@ -14,9 +14,21 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      - path: Model
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - framework: Vendor/sherpa-onnx.xcframework
+        embed: false
+      - framework: Vendor/onnxruntime.xcframework
+        embed: false
+      - sdk: CoreML.framework
     settings:
       base:
         PRODUCT_NAME: GhiBai
+        SWIFT_OBJC_BRIDGING_HEADER: Support/Bridge.h
+        HEADER_SEARCH_PATHS: $(SRCROOT)/Vendor/sherpa-onnx.xcframework/Headers
+        OTHER_LDFLAGS: -lc++
         PRODUCT_BUNDLE_IDENTIFIER: com.minhhoang.ghibai
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
