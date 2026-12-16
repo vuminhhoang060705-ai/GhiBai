@@ -26,11 +26,6 @@ jobs:
           mkdir -p /tmp/t && cp scripts/test_segmenter.swift /tmp/t/main.swift
           swiftc Sources/Segmenter.swift /tmp/t/main.swift -o /tmp/t/run && /tmp/t/run
 
-      - name: Kiểm tra hỗ trợ tiếng Việt (chỉ để tham khảo)
-        continue-on-error: true
-        timeout-minutes: 3
-        run: swift scripts/locales.swift
-
       - name: Create app icon
         run: |
           ICONSET=Sources/Assets.xcassets/AppIcon.appiconset
@@ -38,6 +33,25 @@ jobs:
           echo '{"info":{"author":"xcode","version":1}}' > Sources/Assets.xcassets/Contents.json
           echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$ICONSET/Contents.json"
           swift scripts/make_icon.swift "$ICONSET/icon.png"
+
+      - name: Tải thư viện và mô hình tiếng Việt
+        run: |
+          B=https://github.com/k2-fsa/sherpa-onnx/releases/download
+          curl -fsSL --retry 3 -o /tmp/lib.tar.bz2 $B/v1.13.4/sherpa-onnx-v1.13.4-ios-no-tts.tar.bz2
+          curl -fsSL --retry 3 -o /tmp/vi.tar.bz2 $B/asr-models/sherpa-onnx-zipformer-vi-int8-2025-04-20.tar.bz2
+          echo "dcc5f1748144e88bdb17dfb7b9e5d06d194f478cdb6047adc133f9480c473b1a  /tmp/lib.tar.bz2" | shasum -a 256 -c
+          echo "48d0fdc9b3515eb9b00c4dfec2883207ee5ebe5c95b1959e7afce87fc3391938  /tmp/vi.tar.bz2" | shasum -a 256 -c
+          mkdir -p Vendor Model /tmp/lib
+          tar xjf /tmp/lib.tar.bz2 -C /tmp/lib && tar xjf /tmp/vi.tar.bz2 -C /tmp
+          cp -R /tmp/lib/build-ios-no-tts/sherpa-onnx.xcframework /tmp/lib/build-ios-no-tts/ios-onnxruntime/1.27.0/onnxruntime.xcframework Vendor/
+          for d in Vendor/sherpa-onnx.xcframework/ios-*; do rm "$d/libsherpa-onnx.a"; mv "$d/sherpa-onnx.a" "$d/libsherpa-onnx.a"; done
+          sed -i '' 's/>sherpa-onnx\.a</>libsherpa-onnx.a</' Vendor/sherpa-onnx.xcframework/Info.plist
+          M=/tmp/sherpa-onnx-zipformer-vi-int8-2025-04-20
+          cp $M/encoder-*.int8.onnx Model/encoder.onnx
+          cp $M/decoder-epoch-12-avg-8.onnx Model/decoder.onnx
+          cp $M/joiner-*.int8.onnx Model/joiner.onnx
+          cp $M/tokens.txt Model/
+          python3 scripts/bpe_vocab.py $M/bpe.model Model/bpe.vocab
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -57,6 +71,15 @@ jobs:
       - name: Show errors
         if: failure()
         run: grep -E "error" build.log | head -50 || true
+
+      - name: Chạy thử trên iPhone giả lập
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          xcodebuild -project GhiBai.xcodeproj -scheme GhiBai -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath buildsim ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO build > sim.log 2>&1 || { grep -E "error" sim.log | head -30; exit 1; }
+          python3 scripts/selftest.py buildsim/Build/Products/Release-iphonesimulator/GhiBai.app /tmp/sherpa-onnx-zipformer-vi-int8-2025-04-20/test_wavs
 
       - name: Package IPA
         run: |
