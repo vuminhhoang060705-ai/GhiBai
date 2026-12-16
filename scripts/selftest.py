@@ -4,12 +4,12 @@ import array, json, os, subprocess, sys, time, wave
 app, wavs, n = sys.argv[1], sys.argv[2], 12
 want = ["hỗ trợ cho lâu lâu cũng cho gạo cho này kia", "những nơi đã khống chế được căn bệnh", "âm lượng tivi giảm"]
 pcm = array.array("h"); rate = 0
-for _ in range(n):
+for m in range(n):
     for k in range(3):
         w = wave.open(f"{wavs}/{k}.wav")
         assert w.getsampwidth() == 2 and w.getnchannels() == 1
         rate = w.getframerate()
-        pcm.frombytes(w.readframes(w.getnframes())); pcm.extend([0] * (rate * 8 // 10))
+        pcm.frombytes(w.readframes(w.getnframes())); pcm.extend([0] * int(rate * [.3, .8, 1.5][m % 3]))
 src = "/tmp/selftest.wav"
 o = wave.open(src, "wb"); o.setnchannels(1); o.setsampwidth(2); o.setframerate(rate); o.writeframes(pcm.tobytes()); o.close()
 if os.path.exists(src + ".json"): os.remove(src + ".json")
@@ -32,6 +32,6 @@ for s in r["segments"][:8]: print("  [%.1f-%.1f] %s" % (s["s"], s["e"], s["t"]))
 text = " ".join(" ".join(s["t"] for s in r["segments"]).lower().replace(".", " ").split())
 for w in want: print(text.count(w), "/", n, w)
 assert "tiếng Việt" in r["engine"]
-assert all(text.count(w) >= n - 1 for w in want), "mất câu"
+assert all(text.count(w) == n for w in want), "mất câu"
 assert all(a["s"] <= b["s"] for a, b in zip(r["segments"], r["segments"][1:])), "mốc giờ sai thứ tự"
 print("DAT")
