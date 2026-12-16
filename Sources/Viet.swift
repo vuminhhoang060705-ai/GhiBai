@@ -28,7 +28,8 @@ enum Viet {
             file.framePosition = pos
             try file.read(into: buf, frameCount: want)
             if buf.frameLength == 0 { break }
-            if pos + AVAudioFramePosition(buf.frameLength) < file.length { buf.frameLength = Legacy.quietCut(buf, sr) }
+            if let cut = pauseCut(buf, sr) { buf.frameLength = cut }
+            else if pos + AVAudioFramePosition(buf.frameLength) < file.length { buf.frameLength = Legacy.quietCut(buf, sr) }
             let offset = Double(pos) / sr
             if let x = level(buf) {
                 words += rec.decode(x, sr).map { Word(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
@@ -41,6 +42,31 @@ enum Viet {
             await i.partial(segs)
         }
         return (last, "Trên máy (mô hình tiếng Việt)")
+    }
+
+    /// Cắt ngay giữa quãng nghỉ đầu tiên (từ 0,35 giây). Để nhiều câu cách nhau trong một khúc thì mô hình hay nuốt chữ cuối câu.
+    private static func pauseCut(_ b: AVAudioPCMBuffer, _ sr: Double) -> AVAudioFrameCount? {
+        guard let d = b.floatChannelData?[0] else { return nil }
+        let f = Int(sr / 50), n = Int(b.frameLength) / f
+        guard n > 75 else { return nil }
+        let db = (0..<n).map { k -> Float in
+            var e: Float = 0
+            for j in (k * f)..<((k + 1) * f) { e += d[j] * d[j] }
+            return 10 * log10(e / Float(f) + 1e-9)
+        }
+        let soft = (0..<n).map { k in (db[max(0, k - 1)] + db[k] + db[min(n - 1, k + 1)]) / 3 }
+        let sorted = soft.sorted()
+        let lo = sorted[n / 10], hi = sorted[n * 95 / 100]
+        let limit = lo + max(3, 0.25 * (hi - lo))
+        var k = 0
+        while k < n {
+            guard soft[k] < limit else { k += 1; continue }
+            var j = k
+            while j < n && soft[j] < limit { j += 1 }
+            if j - k >= 17 && k > 50 { return AVAudioFrameCount((k + j) / 2 * f) }
+            k = j
+        }
+        return nil
     }
 
     /// Trộn về một kênh và nâng tiếng nhỏ lên mức vừa nghe; nil nếu hoàn toàn im lặng.
@@ -88,6 +114,7 @@ enum Viet {
             c.decoding_method = UnsafePointer(beam)
             c.max_active_paths = 8
             c.hotwords_score = 2
+            c.blank_penalty = 1 // bớt bỏ sót chữ
             guard let p = SherpaOnnxCreateOfflineRecognizer(&c) else {
                 throw TranscribeError(msg: "Không mở được bộ nhận dạng tiếng Việt.")
             }
@@ -119,8 +146,8 @@ enum Viet {
                     out[out.count - 1].end = at + 0.25
                 }
             }
-            // Gặp đoạn chỉ có tiếng ồn, mô hình hay chèn một chữ "ừ".
-            if out.count == 1, out[0].text.trimmingCharacters(in: .whitespaces) == "ừ" { return [] }
+            // Gặp đoạn chỉ có tiếng ồn, mô hình hay chèn một chữ "ừ" hoặc "ừm".
+            if out.count == 1, ["ừ", "ừm"].contains(out[0].text.trimmingCharacters(in: .whitespaces)) { return [] }
             return out
         }
     }
