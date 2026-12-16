@@ -194,10 +194,29 @@ struct Gemini {
         let more = from + left < file.length
         file.framePosition = from
         do {
+            // Đưa mọi nguồn về 24 kHz một kênh: file nhập vào có thể là 48 kHz hai kênh, nén thẳng ở 48 kbps sẽ bị iOS từ chối.
+            guard let mono = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1),
+                  let conv = AVAudioConverter(from: f, to: mono) else { throw TranscribeError(msg: "Không đọc được định dạng âm thanh này.") }
+            conv.downmix = true
             let out = try AVAudioFile(forWriting: dst, settings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sr,
-                AVNumberOfChannelsKey: f.channelCount, AVEncoderBitRateKey: 48_000
-            ], commonFormat: f.commonFormat, interleaved: f.isInterleaved)
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 24_000,
+                AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48_000
+            ], commonFormat: mono.commonFormat, interleaved: mono.isInterleaved)
+            func feed(_ src: AVAudioPCMBuffer?) throws {
+                var given = false
+                while true {
+                    guard let o = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 48_000) else { throw TranscribeError(msg: "Máy thiếu bộ nhớ.") }
+                    var err: NSError?
+                    let st = conv.convert(to: o, error: &err) { _, s in
+                        if let src, !given { given = true; s.pointee = .haveData; return src }
+                        s.pointee = src == nil ? .endOfStream : .noDataNow
+                        return nil
+                    }
+                    if let err { throw err }
+                    if o.frameLength > 0 { try out.write(from: o) }
+                    if st != .haveData { return }
+                }
+            }
             while left > 0 {
                 let n = AVAudioFrameCount(min(Double(left), sr * 20))
                 guard let b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: n) else { throw TranscribeError(msg: "Máy thiếu bộ nhớ.") }
@@ -205,9 +224,13 @@ struct Gemini {
                 if b.frameLength == 0 { break }
                 left -= AVAudioFramePosition(b.frameLength)
                 if left <= 0 && more { b.frameLength = Legacy.quietCut(b, sr) }
-                try out.write(from: b)
-                if left <= 0 && more { return file.framePosition - AVAudioFramePosition(n) + AVAudioFramePosition(b.frameLength) }
+                try feed(b)
+                if left <= 0 && more {
+                    try feed(nil)
+                    return file.framePosition - AVAudioFramePosition(n) + AVAudioFramePosition(b.frameLength)
+                }
             }
+            try feed(nil)
         }
         return file.length
     }
