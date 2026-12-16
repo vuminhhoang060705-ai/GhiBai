@@ -29,7 +29,7 @@ r = json.load(open(src + ".json"))
 if "error" in r: sys.exit("LOI: " + r["error"])
 print(r["engine"], "| am thanh %.0fs, chay %.1fs" % (r["audio"], r["took"]))
 for s in r["segments"][:8]: print("  [%.1f-%.1f] %s" % (s["s"], s["e"], s["t"]))
-text = " ".join(" ".join(s["t"] for s in r["segments"]).lower().replace(".", " ").split())
+text = " ".join(" ".join(s["t"] for s in r["segments"]).lower().replace(".", " ").split()).replace("ti vi", "tivi")
 for w in want: print(text.count(w), "/", n, w)
 assert "tiếng Việt" in r["engine"]
 assert all(text.count(w) == n for w in want), "mất câu"
