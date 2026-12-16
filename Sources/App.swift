@@ -89,11 +89,9 @@ struct LibraryView: View {
                         .accessibilityLabel("Nhập file âm thanh")
                 }
             }
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.audio, .movie], allowsMultipleSelection: true) { r in
-                switch r {
-                case .success(let urls): Task { for u in urls { await store.importFile(u) } }
-                case .failure(let e): store.alert = e.localizedDescription
-                }
+            .sheet(isPresented: $picking) {
+                DocumentPicker { urls in Task { for u in urls { await store.importFile(u) } } }
+                    .ignoresSafeArea()
             }
             .fullScreenCover(isPresented: $recording) { RecordView() }
             .sheet(isPresented: $settings) { SettingsView() }
@@ -147,6 +145,32 @@ struct LibraryView: View {
             }
         }
         .padding(40)
+    }
+}
+
+/// asCopy: iOS tự chép file vào app. Kiểu mở tại chỗ bị kẹt nút Mở khi app cài ngoài App Store.
+struct DocumentPicker: UIViewControllerRepresentable {
+    let onPick: ([URL]) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let p = UIDocumentPickerViewController(forOpeningContentTypes: [.audio, .movie], asCopy: true)
+        p.allowsMultipleSelection = true
+        p.shouldShowFileExtensions = true
+        p.delegate = context.coordinator
+        return p
+    }
+
+    func updateUIViewController(_ vc: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: ([URL]) -> Void
+        init(onPick: @escaping ([URL]) -> Void) { self.onPick = onPick }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            onPick(urls)
+        }
     }
 }
 

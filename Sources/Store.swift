@@ -140,7 +140,11 @@ final class Store: ObservableObject {
 
     func importFile(_ src: URL) async {
         importing = true
-        defer { importing = false }
+        defer {
+            importing = false
+            // Bản chép tạm do iOS đưa vào, nhập xong thì dọn.
+            if src.path.contains("Inbox/") { try? FileManager.default.removeItem(at: src) }
+        }
         let id = UUID(), dst = audioURL(id)
         do {
             let dur = try await Task.detached(priority: .userInitiated) { try await AudioTools.importAudio(src, to: dst) }.value
