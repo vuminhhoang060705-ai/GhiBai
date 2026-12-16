@@ -44,6 +44,30 @@ enum Segmenter {
         return out
     }
 
+    /// Cho mô hình không có dấu câu: ngắt theo quãng nghỉ, viết hoa đầu câu và thêm dấu chấm.
+    static func sentences(_ words: [Word]) -> [Segment] {
+        var out: [Segment] = [], cur: [Word] = [], fresh = true
+
+        func flush(_ full: Bool) {
+            guard let a = cur.first, let z = cur.last else { return }
+            var t = cur.map { $0.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+            if fresh { t = t.prefix(1).uppercased() + t.dropFirst() }
+            if full { t += "." }
+            out.append(Segment(start: a.start, end: z.end, text: t))
+            fresh = full; cur = []
+        }
+        for w in words {
+            if let z = cur.last {
+                let gap = w.start - z.end
+                if gap > pause || (gap > 0.6 && cur.count >= 4) { flush(true) }
+                else if cur.count >= maxWords || (gap > 0.3 && cur.count >= 28) { flush(false) }
+            }
+            cur.append(w)
+        }
+        flush(true)
+        return out
+    }
+
     static func clock(_ t: Double) -> String {
         let s = Int(max(0, t.isFinite ? t : 0))
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)

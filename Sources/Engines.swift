@@ -24,10 +24,16 @@ struct EngineInput {
     let partial: @MainActor ([Segment]) -> Void
 }
 
-/// Thử lần lượt: mô hình mới của iOS 26 → đọc chính tả trên máy → bộ nhận dạng cũ.
+/// Tiếng Việt: mô hình gói sẵn trong app. Còn lại thử lần lượt: mô hình mới của iOS 26 → đọc chính tả trên máy → bộ nhận dạng cũ.
 enum Engine {
     static func run(_ i: EngineInput) async throws -> (segments: [Segment], name: String) {
         var empty: String?
+        if i.lang == .vi {
+            do { return try await Viet.run(i) } catch {
+                if Task.isCancelled { throw CancellationError() }
+                // Mô hình trong app không mở được thì mới dùng của Apple.
+            }
+        }
         if #available(iOS 26.0, *) {
             for step in [Modern.general, Modern.dictation] {
                 do {
@@ -195,7 +201,7 @@ enum Legacy {
     }
 
     /// Tìm chỗ nhỏ tiếng nhất trong 8 giây cuối để không cắt giữa từ.
-    private static func quietCut(_ b: AVAudioPCMBuffer, _ sr: Double) -> AVAudioFrameCount {
+    static func quietCut(_ b: AVAudioPCMBuffer, _ sr: Double) -> AVAudioFrameCount {
         guard let d = b.floatChannelData?[0] else { return b.frameLength }
         let n = Int(b.frameLength), win = Int(sr * 0.25), from = max(win, n - Int(sr * 8))
         var best = n, low = Float.greatestFiniteMagnitude, p = from
@@ -244,7 +250,11 @@ enum Legacy {
                                 Word(text: " " + $0.substring, start: $0.timestamp, end: $0.timestamp + $0.duration)
                             }
                             // Có máy bắt đầu lại từ đầu sau mỗi quãng nghỉ: giữ phần đã nhận.
-                            if let f = w.first, let l = s.current.last, f.start > l.start { s.committed += s.current }
+                            // Kết quả tạm thường chưa có mốc giờ nên phải xét cả khi câu bỗng ngắn hẳn lại.
+                            if let f = w.first, let l = s.current.last,
+                               f.start > l.start || (w.count * 2 < s.current.count && f.text != s.current[0].text) {
+                                s.committed += s.current
+                            }
                             if !w.isEmpty { s.current = w }
                             if r.isFinal { s.finish(nil) }
                         } else if let e = e as NSError? {

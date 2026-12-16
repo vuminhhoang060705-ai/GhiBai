@@ -5,6 +5,12 @@ import UniformTypeIdentifiers
 struct GhiBaiApp: App {
     @StateObject private var store = Store()
 
+    init() {
+        #if targetEnvironment(simulator)
+        SelfTest.runIfAsked()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             LibraryView()
@@ -214,6 +220,11 @@ struct SettingsView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
 
+    static let building = ["bê tông cốt thép", "cốt thép đai", "cốt thép dọc", "mô men uốn", "lực cắt", "lực dọc", "ứng suất",
+                           "biến dạng", "giới hạn chảy", "dầm chính", "dầm phụ", "gối tựa", "nhịp dầm", "ván khuôn", "cốp pha", "đà giáo",
+                           "móng cọc", "móng băng", "đài cọc", "cọc khoan nhồi", "tường vây", "tải trọng", "tĩnh tải", "hoạt tải",
+                           "tổ chức thi công", "tiến độ thi công", "mặt bằng thi công", "nghiệm thu", "dưỡng hộ", "mạch ngừng", "cần trục tháp"]
+
     var body: some View {
         NavigationStack {
             Form {
@@ -224,12 +235,17 @@ struct SettingsView: View {
                 Section {
                     Toggle("Chỉ xử lý trên máy", isOn: $store.localOnly)
                 } footer: {
-                    Text("App luôn ưu tiên xử lý ngay trên iPhone. Nếu máy không hỗ trợ ngôn ngữ đã chọn, âm thanh sẽ được gửi tới máy chủ Apple để nhận dạng. Bật mục này để không bao giờ gửi đi.")
+                    Text("Tiếng Việt chạy ngay trên iPhone, không cần mạng. Tiếng Anh dùng bộ nhận dạng của Apple; nếu máy không xử lý được tại chỗ thì âm thanh sẽ được gửi tới Apple. Bật mục này để không bao giờ gửi đi.")
                 }
                 Section {
                     TextField("bê tông cốt thép, mô men uốn, ván khuôn", text: $store.vocab, axis: .vertical).lineLimit(3...8)
+                    Button("Thêm bộ từ ngành xây dựng") {
+                        let have = Set(store.vocab.lowercased().components(separatedBy: CharacterSet(charactersIn: ",\n")).map { $0.trimmingCharacters(in: .whitespaces) })
+                        let add = SettingsView.building.filter { !have.contains($0) }
+                        store.vocab = ([store.vocab.trimmingCharacters(in: CharacterSet(charactersIn: ", \n"))] + add).filter { !$0.isEmpty }.joined(separator: ", ")
+                    }
                 } header: { Text("Từ chuyên ngành") } footer: {
-                    Text("Ngăn cách bằng dấu phẩy. App gợi ý các từ này cho bộ nhận dạng để giảm nghe nhầm.")
+                    Text("Ngăn cách bằng dấu phẩy, chỉ dùng chữ cái. App ưu tiên các từ này để giảm nghe nhầm.")
                 }
                 Section {
                     LabeledContent("Số bài", value: "\(store.notes.count)")
