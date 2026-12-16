@@ -83,7 +83,9 @@ struct NoteView: View {
     @EnvironmentObject var store: Store
     @StateObject private var player = Player()
     @State private var query = ""
-    @State private var reading = false
+    @State private var mode = 0
+    @State private var settings = false
+    @State private var asking: Work?
     @State private var share: ShareFile?
     @State private var editing: Segment?
     @State private var editText = ""
@@ -104,7 +106,9 @@ struct NoteView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     header(n)
-                    if reading {
+                    if mode == 2 {
+                        summary(n)
+                    } else if mode == 1 {
                         Text(n.plain).font(.body).lineSpacing(6).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
@@ -116,19 +120,28 @@ struct NoteView: View {
                 .padding(.horizontal, 16).padding(.bottom, 20)
             }
             .onChange(of: player.current) { c in
-                guard player.playing, !reading, query.isEmpty, let c else { return }
+                guard player.playing, mode == 0, query.isEmpty, let c else { return }
                 withAnimation { proxy.scrollTo(c, anchor: .center) }
             }
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle(n.title).navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Tìm trong bài")
-        .onChange(of: query) { if !$0.isEmpty { reading = false } }
+        .onChange(of: query) { if !$0.isEmpty { mode = 0 } }
         .safeAreaInset(edge: .bottom) { if player.ready { PlayerBar(player: player, clock: player.clock) } }
         .toolbar { ToolbarItem(placement: .navigationBarTrailing) { menu(n) } }
         .onAppear { player.load(store.audioURL(id)); player.segments = n.segments }
         .onChange(of: n.segments) { player.segments = $0 }
         .onDisappear { player.pause() }
+        .sheet(isPresented: $settings) { SettingsView() }
+        .alert("Gửi tới Gemini?", isPresented: shows($asking), presenting: asking) { w in
+            Button("Gửi") { store.transcribe(id, w); if w == .summary { mode = 2 } }
+            Button("Huỷ", role: .cancel) {}
+        } message: { w in
+            Text(w == .listen ? "App sẽ gửi toàn bộ âm thanh bài này tới Google để nghe lại. Bản chữ hiện tại được giữ để bạn đổi về."
+                 : w == .fix ? "App sẽ gửi phần chữ của bài này tới Google để sửa. Bản chữ hiện tại được giữ để bạn đổi về."
+                 : "App sẽ gửi phần chữ của bài này tới Google để tóm tắt.")
+        }
         .sheet(item: $share) { ShareSheet(url: $0.url) }
         .sheet(item: $editing) { s in editor(s) }
         .alert("Thay từ hàng loạt", isPresented: $replacing) {
@@ -137,7 +150,7 @@ struct NoteView: View {
             Button("Thay") { replaceAll() }
             Button("Huỷ", role: .cancel) {}
         }
-        .confirmationDialog("Chuyển lại sẽ thay toàn bộ chữ hiện có, kể cả phần bạn đã sửa.", isPresented: $redo, titleVisibility: .visible) {
+        .confirmationDialog("Chuyển lại sẽ thay chữ hiện có. Bản cũ được giữ để bạn đổi về.", isPresented: $redo, titleVisibility: .visible) {
             ForEach(Lang.allCases) { l in
                 Button("Chuyển lại bằng \(l.title)") { start(l) }
             }
@@ -172,7 +185,8 @@ struct NoteView: View {
         }
         if let j = store.job, j.id == id {
             VStack(alignment: .leading, spacing: 8) {
-                ProgressView(value: j.fraction) { Text(j.status).font(.subheadline) }
+                if j.fraction > 0 { ProgressView(value: j.fraction) { Text(j.status).font(.subheadline) } }
+                else { HStack(spacing: 10) { ProgressView(); Text(j.status).font(.subheadline) } }
                 HStack {
                     Text("Giữ app mở cho tới khi xong.").font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -198,13 +212,16 @@ struct NoteView: View {
             }
             .card()
         } else {
-            Picker("Kiểu xem", selection: $reading) {
-                Text("Theo mốc giờ").tag(false)
-                Text("Đọc liền mạch").tag(true)
+            Picker("Kiểu xem", selection: $mode) {
+                Text("Mốc giờ").tag(0)
+                Text("Liền mạch").tag(1)
+                Text("Tóm tắt").tag(2)
             }
             .pickerStyle(.segmented)
-            if !n.engine.isEmpty {
-                Text("\(n.lang.title) · \(n.engine)").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                if !n.engine.isEmpty { Text("\(n.lang.title) · \(n.engine)").font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                if n.backup != nil { Button("Đổi về bản trước") { store.swapBackup(id); say("Đã đổi bản chữ") }.font(.caption) }
             }
         }
     }
@@ -263,6 +280,12 @@ struct NoteView: View {
                 } label: { Label("Chép kèm lời nhờ AI tóm tắt", systemImage: "sparkles") }
             }
             .disabled(n.segments.isEmpty)
+            Section("Gemini") {
+                Button { ask(.listen) } label: { Label("Nghe lại bằng Gemini", systemImage: "ear") }
+                Button { ask(.fix) } label: { Label("Sửa chữ bằng Gemini", systemImage: "wand.and.stars") }.disabled(n.segments.isEmpty)
+                Button { ask(.summary) } label: { Label("Tóm tắt bằng Gemini", systemImage: "list.bullet.rectangle") }.disabled(n.segments.isEmpty)
+            }
+            .disabled(busy)
             Section {
                 Button { export(n, n.plain, "txt") } label: { Label("Xuất văn bản (.txt)", systemImage: "doc.text") }
                 Button { export(n, n.timed, "txt", " (mốc giờ)") } label: { Label("Xuất kèm mốc giờ (.txt)", systemImage: "clock") }
@@ -280,6 +303,47 @@ struct NoteView: View {
             .disabled(busy)
         } label: { Image(systemName: "ellipsis.circle") }
         .accessibilityLabel("Thêm")
+    }
+
+    private func ask(_ w: Work) {
+        if store.geminiKey.isEmpty { settings = true; say("Dán API key Gemini trước đã") }
+        else if store.localOnly { store.alert = "Bạn đang bật “Chỉ xử lý trên máy”. Tắt mục này trong Cài đặt để dùng Gemini." }
+        else { asking = w }
+    }
+
+    @ViewBuilder
+    private func summary(_ n: Note) -> some View {
+        if let s = n.summary {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(s.components(separatedBy: "\n").enumerated()), id: \.offset) { _, l in line(l) }
+            }
+            .textSelection(.enabled).card()
+            HStack {
+                Button("Sao chép") { UIPasteboard.general.string = s; say("Đã sao chép tóm tắt") }.glassButton()
+                Button("Tóm tắt lại") { ask(.summary) }.glassButton().disabled(busy)
+            }
+        } else if !busy {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Gemini sẽ rút ra ý chính, khái niệm, công thức và lời dặn của thầy cô.").foregroundStyle(.secondary)
+                Button("Tóm tắt bằng Gemini") { ask(.summary) }.glassButton(prominent: true)
+            }
+            .card()
+        }
+    }
+
+    @ViewBuilder
+    private func line(_ raw: String) -> some View {
+        let l = raw.trimmingCharacters(in: .whitespaces)
+        if l.hasPrefix("#") {
+            Text(l.drop { $0 == "#" || $0 == " " }).font(.headline).padding(.top, 6)
+        } else if l.hasPrefix("- ") || l.hasPrefix("* ") {
+            HStack(alignment: .firstTextBaseline, spacing: 8) { Text("•").foregroundStyle(.red); Text(rich(String(l.dropFirst(2)))) }
+                .padding(.leading, raw.hasPrefix(" ") ? 16 : 0)
+        } else if !l.isEmpty { Text(rich(l)) }
+    }
+
+    private func rich(_ s: String) -> AttributedString {
+        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
     }
 
     private func start(_ l: Lang) {

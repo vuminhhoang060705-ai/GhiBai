@@ -220,6 +220,8 @@ struct SettingsView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
 
+    @State private var key = ""
+
     static let building = ["bê tông cốt thép", "cốt thép đai", "cốt thép dọc", "mô men uốn", "lực cắt", "lực dọc", "ứng suất",
                            "biến dạng", "giới hạn chảy", "dầm chính", "dầm phụ", "gối tựa", "nhịp dầm", "ván khuôn", "cốp pha", "đà giáo",
                            "móng cọc", "móng băng", "đài cọc", "cọc khoan nhồi", "tường vây", "tải trọng", "tĩnh tải", "hoạt tải",
@@ -236,6 +238,16 @@ struct SettingsView: View {
                     Toggle("Chỉ xử lý trên máy", isOn: $store.localOnly)
                 } footer: {
                     Text("Tiếng Việt chạy ngay trên iPhone, không cần mạng. Tiếng Anh dùng bộ nhận dạng của Apple; nếu máy không xử lý được tại chỗ thì âm thanh sẽ được gửi tới Apple. Bật mục này để không bao giờ gửi đi.")
+                }
+                Section {
+                    SecureField("Dán API key", text: $key)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onSubmit { store.setKey(key) }
+                    if key != store.geminiKey { Button("Lưu key") { store.setKey(key) } }
+                    else if !key.isEmpty { Button("Xoá key", role: .destructive) { key = ""; store.setKey("") } }
+                    Link("Lấy key miễn phí ở Google AI Studio", destination: URL(string: "https://aistudio.google.com/apikey")!)
+                } header: { Text("Gemini") } footer: {
+                    Text("Key chỉ lưu trong máy này. App chỉ gửi dữ liệu tới Google khi bạn bấm một nút Gemini trong bài. Với gói miễn phí, Google được dùng nội dung bạn gửi để cải thiện sản phẩm.")
                 }
                 Section {
                     TextField("bê tông cốt thép, mô men uốn, ván khuôn", text: $store.vocab, axis: .vertical).lineLimit(3...8)
@@ -256,7 +268,8 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Cài đặt").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Xong") { dismiss() } } }
+            .onAppear { key = store.geminiKey }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Xong") { if key != store.geminiKey { store.setKey(key) }; dismiss() } } }
         }
     }
 }

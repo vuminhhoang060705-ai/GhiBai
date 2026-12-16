@@ -14,10 +14,16 @@ struct Note: Codable, Identifiable, Hashable {
     var state: State = .idle
     var message = ""
     var engine = ""
+    // Để tuỳ chọn thì các bài lưu từ bản cũ vẫn mở được.
+    var summary: String?
+    var backup: [Segment]?
+    var backupEngine: String?
 
     var plain: String { Segmenter.paragraphs(segments) }
     var timed: String { segments.map { "[\(Segmenter.clock($0.start))] \($0.text)" }.joined(separator: "\n") }
 }
+
+enum Work { case transcribe, listen, fix, summary }
 
 struct Job: Equatable {
     var id: UUID
@@ -43,7 +49,10 @@ final class Store: ObservableObject {
     @AppStorage("localOnly") var localOnly = false
     @AppStorage("vocab") var vocab = ""
 
+    @Published var geminiKey = KeyStore.load()
+
     private var task: Task<Void, Never>?
+    private var works: [UUID: Work] = [:]
     let dir: URL
     let pending: URL
 
@@ -157,8 +166,25 @@ final class Store: ObservableObject {
 
     // MARK: Chuyển thành chữ (lần lượt từng bài)
 
-    func transcribe(_ id: UUID) {
+    func setKey(_ s: String) {
+        let k = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        geminiKey = k
+        if !KeyStore.save(k) { alert = "Máy không lưu được API key. Key chỉ dùng được tới khi đóng app." }
+    }
+
+    /// Đổi qua lại giữa bản chữ hiện tại và bản trước đó.
+    func swapBackup(_ id: UUID) {
+        update(id) { n in
+            guard let b = n.backup else { return }
+            let e = n.backupEngine ?? ""
+            n.backup = n.segments; n.backupEngine = n.engine
+            n.segments = b; n.engine = e; n.state = .done; n.message = ""
+        }
+    }
+
+    func transcribe(_ id: UUID, _ work: Work = .transcribe) {
         guard job?.id != id, !queue.contains(id) else { return }
+        works[id] = work
         queue.append(id)
         next()
     }
@@ -185,21 +211,37 @@ final class Store: ObservableObject {
                 if let k = self.notes.firstIndex(where: { $0.id == id }) { self.notes[k].segments = segs }
             })
         UIApplication.shared.isIdleTimerDisabled = true
+        let work = works.removeValue(forKey: id) ?? .transcribe
+        let ai = Gemini(key: geminiKey)
         let bg = UIApplication.shared.beginBackgroundTask(withName: "transcribe")
         task = Task {
             do {
-                let r = try await Engine.run(input)
+                if work == .summary {
+                    let s = try await ai.summary(n.plain, title: n.title, status: input.status)
+                    update(id) { $0.summary = s }
+                } else {
+                let r: (segments: [Segment], name: String)
+                switch work {
+                case .listen: r = (try await ai.listen(input, title: n.title, total: n.duration), "Gemini nghe lại")
+                case .fix: r = (try await ai.fix(old, title: n.title, vocab: words, status: input.status), n.engine + " · Gemini sửa chữ")
+                default: r = try await Engine.run(input)
+                }
+                if work == .listen, r.segments.isEmpty, !old.isEmpty { throw TranscribeError(msg: "Gemini không nghe thấy lời nào nên app giữ nguyên bản chữ cũ.") }
                 update(id) {
+                    if !old.isEmpty { $0.backup = old; $0.backupEngine = n.engine }
                     $0.segments = r.segments; $0.engine = r.name; $0.state = .done
                     $0.message = r.segments.isEmpty ? "Không nghe thấy tiếng nói nào trong bản ghi." : ""
+                }
                 }
             } catch is CancellationError {
                 update(id) { $0.segments = old }
             } catch {
+                if !old.isEmpty && work != .transcribe { alert = error.localizedDescription }
                 update(id) {
                     // Bài đã có chữ từ trước thì giữ bản cũ; chưa có thì giữ phần vừa nhận được.
                     if !old.isEmpty { $0.segments = old }
-                    $0.state = .failed; $0.message = error.localizedDescription
+                    // Việc phụ của AI lỗi thì bài vẫn dùng bình thường, chỉ báo lỗi.
+                    if old.isEmpty || work == .transcribe { $0.state = .failed; $0.message = error.localizedDescription }
                 }
             }
             UIApplication.shared.isIdleTimerDisabled = false
